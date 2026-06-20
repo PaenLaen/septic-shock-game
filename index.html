@@ -1,0 +1,650 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ICU Simulator: Septic Shock</title>
+    
+    <!-- นำเข้า Tailwind CSS สำหรับการตกแต่งระดับพรีเมียม -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- นำเข้า html2canvas สำหรับแคปหน้าจอผลลัพธ์ -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+
+    <style>
+        body { 
+            margin: 0; 
+            background-color: black; 
+            color: white;
+            font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        }
+        /* ซ่อนหน้าจอเมื่อไม่ได้ใช้งาน */
+        .screen-hidden {
+            display: none !important;
+        }
+    </style>
+</head>
+<body class="h-screen w-screen flex items-center justify-center p-2 sm:p-4 overflow-hidden">
+
+    <!-- CONTAINER หลักของเกม (สัดส่วน 16:9 แนวนอนเพื่อความสมจริงแบบจอมอนิเตอร์ใน ICU) -->
+    <div id="game-container" class="w-full max-w-[1920px] aspect-video bg-gray-900 rounded-xl overflow-hidden shadow-[0_0_50px_rgba(0,0,0,0.8)] border border-gray-800 flex flex-col relative">
+        
+        <!-- 1. หน้าจอ LOGIN -->
+        <div id="login-screen" class="absolute inset-0 bg-gray-900 flex items-center justify-center p-4">
+            <div class="bg-gray-800 p-8 rounded-2xl shadow-2xl max-w-md w-full border border-gray-700">
+                <h1 class="text-3xl font-bold mb-2 text-blue-400">ICU Simulator</h1>
+                <h2 class="text-xl mb-6 text-gray-300">Case: Septic Shock Management</h2>
+                <form id="login-form" class="space-y-4">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-400 mb-1">ชื่อ-สกุล นักศึกษาพยาบาล</label>
+                        <input 
+                            type="text" 
+                            id="student-name-input"
+                            required
+                            class="w-full bg-gray-700 border border-gray-600 rounded-lg px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            placeholder="ระบุชื่อเพื่อบันทึกผลคะแนน..."
+                        />
+                    </div>
+                    <button 
+                        type="submit"
+                        class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-4 rounded-lg transition duration-200"
+                    >
+                        เริ่มปฏิบัติงาน
+                    </button>
+                </form>
+                <div class="mt-6 text-xs text-gray-500 bg-gray-900 p-3 rounded">
+                    <strong>คำแนะนำ:</strong> เลือกคำตอบที่เหมาะสมที่สุดตามหลักการพยาบาล หากตัดสินใจผิดพลาดอาจทำให้ผู้ป่วยมีอาการแย่ลงหรือเสียชีวิตได้
+                </div>
+            </div>
+        </div>
+
+        <!-- 2. หน้าจอขณะเล่นเกม (PLAYING SCREEN) -->
+        <div id="playing-screen" class="flex-1 flex flex-col screen-hidden h-full">
+            <!-- Header -->
+            <header class="bg-gray-950 p-2 sm:p-4 flex justify-between items-center border-b border-gray-800">
+                <div class="flex items-center space-x-4">
+                    <div id="display-nurse-name" class="bg-blue-900/50 text-blue-300 px-3 py-1 rounded text-sm sm:text-base font-semibold">
+                        Nurse: -
+                    </div>
+                    <div class="text-gray-400 text-xs sm:text-sm hidden sm:block">
+                        Case: 68M, Pneumonia, ICU Day 1
+                    </div>
+                </div>
+                <div class="flex items-center space-x-4">
+                     <div id="display-live-score" class="bg-green-900/50 text-green-400 px-3 py-1 rounded text-sm sm:text-base font-bold">
+                        Score: 0 / 100
+                    </div>
+                </div>
+            </header>
+
+            <!-- Main Panel -->
+            <div class="flex-1 flex flex-col md:flex-row overflow-hidden">
+                <!-- Left Panel: มอนิเตอร์สัญญาณชีพ & หน้าตาผู้ป่วย -->
+                <div class="w-full md:w-1/3 bg-black border-r border-gray-800 flex flex-col">
+                    
+                    <!-- Monitor สัญญาณชีพ -->
+                    <div class="h-1/2 p-4 grid grid-cols-2 gap-2 bg-[#050505]">
+                        <!-- HR -->
+                        <div class="border border-gray-800 rounded bg-black p-2 flex flex-col justify-between">
+                            <span class="text-green-500 text-xs font-bold">HR (bpm)</span>
+                            <span id="vital-hr" class="text-4xl sm:text-5xl font-mono text-right text-green-500">
+                                128
+                            </span>
+                        </div>
+                        <!-- NIBP -->
+                        <div class="border border-gray-800 rounded bg-black p-2 flex flex-col justify-between">
+                            <span class="text-red-500 text-xs font-bold">NIBP (mmHg)</span>
+                            <span id="vital-bp" class="text-2xl sm:text-3xl font-mono text-right mt-2 text-red-500">
+                                82/48
+                            </span>
+                            <span id="vital-map" class="text-red-800 text-[10px] text-right">
+                                MAP: 59
+                            </span>
+                        </div>
+                        <!-- SpO2 -->
+                        <div class="border border-gray-800 rounded bg-black p-2 flex flex-col justify-between">
+                            <span class="text-cyan-400 text-xs font-bold">SpO2 (%)</span>
+                            <span id="vital-spo2" class="text-4xl sm:text-5xl font-mono text-right text-cyan-400">
+                                88
+                            </span>
+                        </div>
+                        <!-- RR & Temp -->
+                        <div class="flex flex-col gap-2">
+                            <div class="border border-gray-800 rounded bg-black p-1 flex justify-between items-center h-1/2">
+                               <span class="text-yellow-400 text-xs font-bold">RR</span>
+                               <span id="vital-rr" class="text-2xl font-mono text-yellow-400">32</span>
+                            </div>
+                            <div class="border border-gray-800 rounded bg-black p-1 flex justify-between items-center h-1/2">
+                               <span class="text-purple-400 text-xs font-bold">TEMP</span>
+                               <span id="vital-temp" class="text-xl font-mono text-purple-400">39.2</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- หน้าตาจำลองผู้ป่วย -->
+                    <div class="h-1/2 bg-gray-900 p-4 flex flex-col items-center justify-center relative border-t border-gray-800 shadow-inner">
+                       <div id="patient-emoji" class="text-7xl sm:text-9xl mb-4 transition-transform duration-300 hover:scale-105">
+                         🤒
+                       </div>
+                       <div class="bg-gray-800 px-4 py-2 rounded-full border border-gray-700">
+                         <span class="text-gray-300 font-semibold text-sm sm:text-base">
+                           Status: 
+                           <span id="patient-status-text" class="ml-2 uppercase text-blue-400 font-bold">
+                             SICK
+                           </span>
+                         </span>
+                       </div>
+                    </div>
+                </div>
+
+                <!-- Right Panel: คำถามและการตัดสินใจ -->
+                <div class="w-full md:w-2/3 bg-gray-800 flex flex-col relative overflow-y-auto">
+                    <!-- โซนคำถามปกติ -->
+                    <div id="quiz-container" class="flex-1 p-4 sm:p-8 flex flex-col h-full">
+                        <div id="quiz-step-indicator" class="mb-2 text-blue-400 font-bold text-sm">
+                            ขั้นตอนที่ 1 / 6
+                        </div>
+                        <h2 id="quiz-title" class="text-xl sm:text-2xl font-bold mb-4 text-white">
+                            -
+                        </h2>
+                        <div id="quiz-situation" class="bg-gray-700/50 p-4 rounded-lg mb-6 border-l-4 border-blue-500 text-gray-200 text-sm sm:text-lg leading-relaxed">
+                            -
+                        </div>
+                        
+                        <div id="quiz-choices" class="space-y-3 mt-auto">
+                            <!-- ตัวเลือกการตอบจะถูกสร้างไดนามิกที่นี่ -->
+                        </div>
+                    </div>
+
+                    <!-- โซนความล้มเหลวแบบวิกฤต (Critical Gameover) -->
+                    <div id="gameover-container" class="flex-1 flex flex-col items-center justify-center p-8 text-center bg-red-900/20 screen-hidden">
+                        <h2 class="text-4xl font-bold text-red-500 mb-4 animate-bounce">CRITICAL FAILURE</h2>
+                        <p class="text-xl text-gray-300 mb-6">ผู้ป่วยเสียชีวิตจากการประเมินและการให้การพยาบาลที่ล่าช้า/ผิดพลาด</p>
+                        <div class="bg-gray-900 p-4 rounded-lg mb-6 max-w-md w-full border border-red-800">
+                          <p class="text-sm text-gray-400 mb-2">สาเหตุหลัก:</p>
+                          <p id="gameover-cause" class="text-red-400 font-semibold">-</p>
+                        </div>
+                        <button 
+                          onclick="showSummary()"
+                          class="bg-gray-700 hover:bg-gray-600 text-white font-bold py-3 px-6 rounded-lg transition"
+                        >
+                          ดูสรุปผลการปฏิบัติงาน
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 3. หน้าจอสรุปผลคะแนนและการประเมิน (SUMMARY SCREEN) -->
+        <div id="summary-screen" class="absolute inset-0 bg-gray-900 screen-hidden p-4 sm:p-8 overflow-y-auto flex justify-center items-center">
+            <div id="summary-card" class="max-w-4xl w-full bg-gray-950 p-6 sm:p-8 rounded-2xl border border-gray-800 flex flex-col">
+                <div class="text-center mb-6">
+                  <h2 class="text-3xl font-bold text-white mb-2">Performance Summary</h2>
+                  <p class="text-gray-400">การประเมินผลการฝึกปฏิบัติจำลองสถานการณ์</p>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+                  <div class="bg-gray-800 p-4 rounded-xl border border-gray-700">
+                    <p class="text-sm text-gray-500 mb-1">ชื่อนักศึกษา (Student)</p>
+                    <p id="summary-student-name" class="text-xl font-bold text-blue-400">-</p>
+                  </div>
+                  <div class="bg-gray-800 p-4 rounded-xl border border-gray-700">
+                    <p class="text-sm text-gray-500 mb-1">คะแนนรวม (Total Score)</p>
+                    <p id="summary-score" class="text-xl font-bold text-green-400">
+                      0 / 100
+                    </p>
+                  </div>
+                </div>
+
+                <div class="bg-gray-800 p-4 rounded-xl border border-gray-700 mb-6 flex-1 overflow-y-auto">
+                  <h3 class="font-bold text-white mb-4 border-b border-gray-700 pb-2">Feedback & Recommendations</h3>
+                  <ul id="summary-feedbacks-list" class="space-y-3">
+                     <!-- รายละเอียดคำติชมจะถูกสร้างไดนามิกที่นี่ -->
+                  </ul>
+                  
+                  <div class="mt-6 pt-4 border-t border-gray-700">
+                    <h4 class="font-bold text-yellow-400 mb-2">หัวข้อที่ควรศึกษาเพิ่มเติม (Study Guide):</h4>
+                    <ul id="summary-study-guide" class="list-disc pl-5 text-sm text-gray-300 space-y-1">
+                      <!-- คำแนะนำเพิ่มเติมไดนามิก -->
+                    </ul>
+                  </div>
+                </div>
+
+                <div class="flex flex-col sm:flex-row gap-4 justify-center mt-auto">
+                   <button 
+                    onclick="captureScreen()"
+                    class="flex-1 bg-green-600 hover:bg-green-700 text-white font-bold py-3 px-4 rounded-lg flex items-center justify-center gap-2"
+                  >
+                    <span>📸 Capture Results</span>
+                  </button>
+                  <button 
+                    onclick="resetGame()"
+                    class="flex-1 bg-gray-700 hover:bg-gray-600 text-white font-bold py-3 px-4 rounded-lg"
+                  >
+                    เริ่มเกมใหม่
+                  </button>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- ----------------------------------------- -->
+    <!-- สคริปต์ระบบประมวลผลหลักของเกม (Vanilla JS) -->
+    <!-- ----------------------------------------- -->
+    <script>
+        // --- ข้อมูลจำลองสถานการณ์และทางเลือก ---
+        const scenarioSteps = [
+          {
+            id: 1,
+            title: "การเข้าถึงผู้ป่วย (Initial Approach)",
+            situation: "ขณะที่คุณกำลังเดินตรวจการพยาบาล คุณพบว่าผู้ป่วยชายไทย อายุ 68 ปี (Dx: Pneumonia) มีอาการซึมลง หายใจเร็วและหอบลึก คุณจะทำสิ่งใดเป็นอันดับแรก?",
+            choices: [
+              { text: "รีบวิ่งเข้าไปจับตัวผู้ป่วย เขย่าตัวเรียกทันที", isCorrect: false, score: 0, vitalImpact: { hr: 5, bpSys: -2, bpDia: -2, spo2: -1 }, feedback: "ผิดพลาด: คุณไม่ได้ล้างมือและประเมินความปลอดภัยก่อนสัมผัสผู้ป่วย อาจเกิดการแพร่กระจายเชื้อได้" },
+              { text: "ล้างมือ สวมอุปกรณ์ป้องกัน (PPE) แนะนำตัว และประเมินความรู้สึกตัวผู้ป่วย", isCorrect: true, score: 10, vitalImpact: null, feedback: "ถูกต้อง: การล้างมือและป้องกันตนเองเป็น Standard Precaution ที่สำคัญที่สุด" },
+              { text: "โทรตามแพทย์ทันทีโดยยังไม่ได้ดูอาการ", isCorrect: false, score: 0, vitalImpact: { hr: 10, spo2: -2 }, feedback: "ผิดพลาด: คุณต้องประเมินผู้ป่วยเบื้องต้นก่อนรายงานแพทย์ เพื่อให้ได้ข้อมูลที่ครบถ้วน" }
+            ]
+          },
+          {
+            id: 2,
+            title: "การประเมินเบื้องต้น (Primary Survey)",
+            situation: "ผู้ป่วยลืมตาเมื่อเรียกชื่อ (Drowsy) คุณจะเริ่มการประเมินร่างกายตามหลัก A-E Assessment อย่างไร?",
+            choices: [
+              { text: "วัดความดันโลหิต (Circulation) ก่อนเพราะผู้ป่วยดูหน้าซีด", isCorrect: false, score: 0, vitalImpact: { hr: 5, spo2: -3 }, feedback: "ผิดพลาด: ข้ามขั้นตอนที่สำคัญต่อชีวิตที่สุดไป" },
+              { text: "ประเมิน Airway (ทางเดินหายใจ) ดูว่ามีเสมหะอุดกั้นหรือไม่", isCorrect: true, score: 15, vitalImpact: null, feedback: "ถูกต้อง: ต้องประเมิน Airway เป็นอันดับแรกเสมอ หากทางเดินหายใจอุดกั้น การช่วยเหลืออื่นจะไม่ได้ผล" },
+              { text: "เจาะน้ำตาลในเลือด (Exposure) เผื่อว่าผู้ป่วยมีภาวะน้ำตาลต่ำ", isCorrect: false, score: 0, vitalImpact: { hr: 2, spo2: -2 }, feedback: "ผิดพลาด: น้ำตาลในเลือดสำคัญ แต่ไม่ใช่สิ่งที่ต้องทำก่อน Airway และ Breathing" }
+            ]
+          },
+          {
+            id: 3,
+            title: "การจัดการระบบหายใจ (Breathing & Oxygenation)",
+            situation: "ทางเดินหายใจโล่ง แต่ผู้ป่วยหายใจเร็ว 32 ครั้ง/นาที SpO2 88% (Room Air) คุณจะให้ออกซิเจนชนิดใด?",
+            choices: [
+              { text: "Nasal Cannula 3 LPM", isCorrect: false, score: 0, vitalImpact: { hr: 10, spo2: -4, bpSys: -5 }, feedback: "ผิดพลาด: ผู้ป่วยหายใจหอบและ SpO2 ต่ำมาก Nasal cannula ไม่เพียงพอต่อความต้องการ" },
+              { text: "Oxygen mask with bag (Non-rebreather mask) 10-15 LPM", isCorrect: true, score: 15, vitalImpact: { hr: -10, spo2: 7, rr: -6 }, feedback: "ถูกต้อง: การให้ High flow oxygen ทันทีเป็นสิ่งจำเป็นในผู้ป่วยที่สงสัยภาวะ Shock และ Hypoxia" },
+              { text: "ไม่ให้ออกซิเจน รอคำสั่งแพทย์ก่อน", isCorrect: false, score: 0, vitalImpact: { hr: 15, spo2: -8, bpSys: -10 }, feedback: "ผิดพลาด: การให้ออกซิเจนเป็น Life-saving intervention พยาบาลสามารถให้ได้ทันทีในภาวะฉุกเฉิน" }
+            ]
+          },
+          {
+            id: 4,
+            title: "การจัดการระบบไหลเวียนโลหิต (Circulation)",
+            situation: "ประเมิน Circulation พบ Capillary refill > 3 วินาที, BP 82/48 mmHg, ปัสสาวะออกน้อย คุณจะดำเนินการอย่างไร?",
+            choices: [
+              { text: "จัดท่านอนศีรษะสูง และให้ผู้ป่วยจิบน้ำเกลือแร่", isCorrect: false, score: 0, vitalImpact: { bpSys: -10, bpDia: -5, hr: 10 }, feedback: "ผิดพลาด: ห้ามให้ทางปากในผู้ป่วยซึม และท่านอนศีรษะสูงยิ่งทำให้เลือดไปเลี้ยงสมองลดลง" },
+              { text: "เปิด IV line 1 เส้นเล็ก (No. 24) ไว้ให้ยา", isCorrect: false, score: 5, vitalImpact: { bpSys: -2 }, feedback: "ได้คะแนนบางส่วน: เปิด IV ถูกต้อง แต่ในภาวะ Shock ควรใช้เข็มเบอร์ใหญ่ (18/20) เพื่อเตรียม Load IV fluid" },
+              { text: "เปิด IV line 2 เส้น (เข็มเบอร์ใหญ่) และเตรียมสารน้ำ 0.9% NSS เพื่อทำ Fluid resuscitation", isCorrect: true, score: 20, vitalImpact: { bpSys: 10, bpDia: 8, hr: -5 }, feedback: "ถูกต้อง: การเปิดเส้นเลือดขนาดใหญ่และเตรียมสารน้ำ (Fluid challenge) เป็นหัวใจสำคัญของการรักษาภาวะ Shock" }
+            ]
+          },
+          {
+            id: 5,
+            title: "การระบุภาวะฉุกเฉิน (Identify Condition)",
+            situation: "จากข้อมูล: ผู้ป่วยมีประวัติ Pneumonia (ติดเชื้อ), มีไข้สูง (39.2°C), HR เร็ว, หายใจเร็ว, และ BP drop ผู้ป่วยรายนี้น่าจะอยู่ในภาวะใด?",
+            choices: [
+              { text: "Cardiogenic Shock (ช็อกจากหัวใจล้มเหลว)", isCorrect: false, score: 0, vitalImpact: null, feedback: "ผิดพลาด: ไม่มีประวัติโรคหัวใจ และสาเหตุหลักคือการติดเชื้อที่ปอด" },
+              { text: "Hypovolemic Shock (ช็อกจากเสียเลือด/น้ำ)", isCorrect: false, score: 0, vitalImpact: null, feedback: "ผิดพลาด: ผู้ป่วยไม่มีประวัติเสียเลือดหรือท้องเสียรุนแรง" },
+              { text: "Septic Shock (ช็อกจากภาวะติดเชื้อในกระแสเลือด)", isCorrect: true, score: 20, vitalImpact: null, feedback: "ถูกต้อง: เข้าเกณฑ์ Sepsis/Septic shock (มี Source of infection + สัญญาณชีพผิดปกติเข้าเกณฑ์ SIRS/qSOFA + Hypotension)" }
+            ]
+          },
+          {
+            id: 6,
+            title: "การรายงานแพทย์ (Communication: SBAR)",
+            situation: "คุณต้องรายงานแพทย์เวรด่วน คุณจะเลือกการรายงานแบบใด?",
+            choices: [
+              { text: "รายงานแบบ SBAR: แนะนำตัว แจ้งว่าผู้ป่วยมีภาวะ Septic shock (BP drop, ไข้สูง) ประวัติ Pneumonia แจ้งว่าให้ O2 mask with bag และเปิด IV ไว้แล้ว ขอแผนการรักษา Fluid และ Antibiotic", isCorrect: true, score: 20, vitalImpact: null, feedback: "ถูกต้อง: รายงานครอบคลุม ชัดเจน และมีการให้ข้อเสนอแนะที่เหมาะสมกับสถานการณ์" },
+              { text: "โทรแจ้งสั้นๆ: 'หมอคะ คนไข้เตียง 5 ความดันตกค่ะ อาการไม่ค่อยดี หมอรีบมาดูหน่อยนะคะ'", isCorrect: false, score: 0, vitalImpact: null, feedback: "ผิดพลาด: ข้อมูลไม่เพียงพอ ทำให้แพทย์ไม่สามารถประเมินความรุนแรงและสั่งการรักษาเบื้องต้นทางโทรศัพท์ได้" }
+            ]
+          }
+        ];
+
+        // --- ตัวแปรควบคุมสถานะเกม (Game State) ---
+        let gameState = 'login';
+        let studentName = '';
+        let score = 0;
+        let currentStepIndex = 0;
+        let feedbacks = [];
+
+        // ตัวแปรสัญญาณชีพ
+        const initialVitals = { hr: 128, bpSys: 82, bpDia: 48, rr: 32, spo2: 88, temp: 39.2 };
+        let vitals = { ...initialVitals };
+        let patientStatus = 'sick'; // sick, worsening, critical, stable, dead
+
+        // ตัวแปรเสียงเครื่องติดตาม (Audio Context)
+        let audioCtx = null;
+        let beepInterval = null;
+
+        // --- ระบบเสียง Beep ---
+        function playBeep() {
+            if (!audioCtx) return;
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            
+            const osc = audioCtx.createOscillator();
+            const gainNode = audioCtx.createGain();
+            
+            osc.type = 'sine';
+            // ถ้าระดับออกซิเจนต่ำ เสียง Beep จะทุ้มลงเพื่อความตื่นเต้นและกังวล
+            osc.frequency.setValueAtTime(vitals.spo2 < 90 ? 600 : 800, audioCtx.currentTime);
+            
+            gainNode.gain.setValueAtTime(0.08, audioCtx.currentTime);
+            gainNode.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.1);
+            
+            osc.connect(gainNode);
+            gainNode.connect(audioCtx.destination);
+            
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.1);
+        }
+
+        function updateBeepLoop() {
+            clearInterval(beepInterval);
+            if (gameState !== 'playing') return;
+
+            if (vitals.hr === 0) {
+                // กรณี Flatline คนไข้เสียชีวิต
+                if (audioCtx) {
+                    const osc = audioCtx.createOscillator();
+                    const gainNode = audioCtx.createGain();
+                    osc.frequency.value = 400;
+                    gainNode.gain.value = 0.1;
+                    osc.connect(gainNode);
+                    gainNode.connect(audioCtx.destination);
+                    osc.start();
+                    setTimeout(() => osc.stop(), 3000);
+                }
+                return;
+            }
+
+            // คำนวณช่วงจังหวะตามค่า HR จริง (ms ต่อครั้ง)
+            const intervalMs = (60 / vitals.hr) * 1000;
+            beepInterval = setInterval(playBeep, intervalMs);
+        }
+
+        // --- ฟังก์ชันอัปเดตค่ามอนิเตอร์บนหน้าจอ ---
+        function updateMonitorUI() {
+            document.getElementById('vital-hr').innerText = vitals.hr;
+            document.getElementById('vital-bp').innerText = `${vitals.bpSys}/${vitals.bpDia}`;
+            
+            const map = Math.round((vitals.bpSys + 2 * vitals.bpDia) / 3);
+            document.getElementById('vital-map').innerText = `MAP: ${map}`;
+            
+            document.getElementById('vital-spo2').innerText = vitals.spo2;
+            document.getElementById('vital-rr').innerText = vitals.rr;
+            document.getElementById('vital-temp').innerText = vitals.temp;
+
+            // ตกแต่งเอฟเฟกต์กระพริบกรณีฉุกเฉิน
+            if (vitals.hr > 120 || vitals.hr === 0) {
+                document.getElementById('vital-hr').classList.add('text-red-500', 'animate-pulse');
+                document.getElementById('vital-hr').classList.remove('text-green-500');
+            } else {
+                document.getElementById('vital-hr').classList.add('text-green-500');
+                document.getElementById('vital-hr').classList.remove('text-red-500', 'animate-pulse');
+            }
+
+            if (vitals.spo2 < 90) {
+                document.getElementById('vital-spo2').classList.add('text-yellow-400', 'animate-pulse');
+                document.getElementById('vital-spo2').classList.remove('text-cyan-400');
+            } else {
+                document.getElementById('vital-spo2').classList.add('text-cyan-400');
+                document.getElementById('vital-spo2').classList.remove('text-yellow-400', 'animate-pulse');
+            }
+
+            // แสดงหน้าตาผู้ป่วย
+            const emojiEl = document.getElementById('patient-emoji');
+            const statusTextEl = document.getElementById('patient-status-text');
+
+            if (patientStatus === 'stable') {
+                emojiEl.innerText = '😌';
+                statusTextEl.innerText = 'STABLE';
+                statusTextEl.className = 'ml-2 uppercase text-green-400 font-bold';
+            } else if (patientStatus === 'worsening') {
+                emojiEl.innerText = '😰';
+                statusTextEl.innerText = 'WORSENING';
+                statusTextEl.className = 'ml-2 uppercase text-yellow-400 font-bold';
+            } else if (patientStatus === 'critical') {
+                emojiEl.innerText = '😱';
+                statusTextEl.innerText = 'CRITICAL';
+                statusTextEl.className = 'ml-2 uppercase text-orange-500 font-bold';
+            } else if (patientStatus === 'dead') {
+                emojiEl.innerText = '💀';
+                statusTextEl.innerText = 'DEAD';
+                statusTextEl.className = 'ml-2 uppercase text-red-500 font-bold';
+            } else {
+                emojiEl.innerText = '🤒';
+                statusTextEl.innerText = 'SICK';
+                statusTextEl.className = 'ml-2 uppercase text-blue-400 font-bold';
+            }
+        }
+
+        // --- ระบบประเมินสุขภาพผู้ป่วย ---
+        function checkPatientCondition(v) {
+            if (v.spo2 < 80 || v.bpSys < 60 || v.hr > 180 || v.hr < 30) {
+                patientStatus = 'dead';
+                vitals = { hr: 0, bpSys: 0, bpDia: 0, rr: 0, spo2: 0, temp: v.temp };
+                triggerGameover();
+            } else if (v.spo2 < 88 || v.bpSys < 80) {
+                patientStatus = 'critical';
+            } else if (v.spo2 > 92 && v.bpSys > 90) {
+                patientStatus = 'stable';
+            } else {
+                patientStatus = 'worsening';
+            }
+            updateMonitorUI();
+            updateBeepLoop();
+        }
+
+        // --- การเข้าสู่หน้าจอต่างๆ ---
+        function switchScreen(screenId) {
+            document.getElementById('login-screen').classList.add('screen-hidden');
+            document.getElementById('playing-screen').classList.add('screen-hidden');
+            document.getElementById('summary-screen').classList.add('screen-hidden');
+
+            document.getElementById(screenId).classList.remove('screen-hidden');
+        }
+
+        // --- เริ่มเล่นเกม (Login Submit) ---
+        document.getElementById('login-form').addEventListener('submit', function(e) {
+            e.preventDefault();
+            studentName = document.getElementById('student-name-input').value.trim();
+            if (studentName === '') return;
+
+            // เตรียม Audio Context
+            if (!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            }
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+
+            gameState = 'playing';
+            score = 0;
+            currentStepIndex = 0;
+            vitals = { ...initialVitals };
+            patientStatus = 'sick';
+            feedbacks = [];
+
+            document.getElementById('display-nurse-name').innerText = `Nurse: ${studentName}`;
+            document.getElementById('display-live-score').innerText = `Score: ${score} / 100`;
+
+            document.getElementById('quiz-container').classList.remove('screen-hidden');
+            document.getElementById('gameover-container').classList.add('screen-hidden');
+
+            updateMonitorUI();
+            updateBeepLoop();
+            renderQuestion();
+            switchScreen('playing-screen');
+        });
+
+        // --- เรนเดอร์คำถาม ---
+        function renderQuestion() {
+            if (currentStepIndex >= scenarioSteps.length) {
+                // เล่นเสร็จทุกข้อ
+                setTimeout(() => {
+                    showSummary();
+                }, 800);
+                return;
+            }
+
+            const step = scenarioSteps[currentStepIndex];
+            document.getElementById('quiz-step-indicator').innerText = `ขั้นตอนที่ ${currentStepIndex + 1} / ${scenarioSteps.length}`;
+            document.getElementById('quiz-title').innerText = step.title;
+            document.getElementById('quiz-situation').innerText = step.situation;
+
+            const choicesContainer = document.getElementById('quiz-choices');
+            choicesContainer.innerHTML = '';
+
+            step.choices.forEach((choice, idx) => {
+                const btn = document.createElement('button');
+                btn.className = "w-full text-left bg-gray-700 hover:bg-gray-600 border border-gray-600 hover:border-blue-400 p-4 rounded-xl transition-all duration-200 group relative overflow-hidden";
+                
+                // แถบไฮไลต์สีฟ้าเมื่อ Hover
+                const bar = document.createElement('div');
+                bar.className = "absolute left-0 top-0 bottom-0 w-1 bg-gray-500 group-hover:bg-blue-400 transition-colors";
+                btn.appendChild(bar);
+
+                const span = document.createElement('span');
+                span.className = "pl-2 text-sm sm:text-base text-gray-100";
+                span.innerText = choice.text;
+                btn.appendChild(span);
+
+                btn.onclick = () => handleAnswer(choice);
+                choicesContainer.appendChild(btn);
+            });
+        }
+
+        // --- จัดการเมื่อเลือกคำตอบ ---
+        function handleAnswer(choice) {
+            score += choice.score;
+            document.getElementById('display-live-score').innerText = `Score: ${score} / 100`;
+
+            feedbacks.push({
+                step: scenarioSteps[currentStepIndex].title,
+                feedback: choice.feedback,
+                isCorrect: choice.isCorrect
+            });
+
+            // ตรวจสอบความเปลี่ยนแปลงของสัญญาณชีพ
+            if (choice.vitalImpact) {
+                vitals.hr = Math.max(0, vitals.hr + (choice.vitalImpact.hr || 0));
+                vitals.bpSys = Math.max(0, vitals.bpSys + (choice.vitalImpact.bpSys || 0));
+                vitals.bpDia = Math.max(0, vitals.bpDia + (choice.vitalImpact.bpDia || 0));
+                vitals.rr = Math.max(0, vitals.rr + (choice.vitalImpact.rr || 0));
+                vitals.spo2 = Math.min(100, Math.max(0, vitals.spo2 + (choice.vitalImpact.spo2 || 0)));
+                
+                checkPatientCondition(vitals);
+            }
+
+            // ถ้าคนไข้ยังไม่ตาย ให้ไปข้อถัดไป
+            if (patientStatus !== 'dead') {
+                currentStepIndex++;
+                renderQuestion();
+            }
+        }
+
+        // --- แสดงผลเมื่อวิกฤตจนถึงแก่ชีวิต ---
+        function triggerGameover() {
+            clearInterval(beepInterval);
+            document.getElementById('quiz-container').classList.add('screen-hidden');
+            document.getElementById('gameover-container').classList.remove('screen-hidden');
+            
+            const lastFeedback = feedbacks[feedbacks.length - 1]?.feedback || "ภาวะช็อกไม่ได้รับการแก้ไขทันท่วงที";
+            document.getElementById('gameover-cause').innerText = lastFeedback;
+        }
+
+        // --- หน้าสรุปคะแนนและติชม ---
+        function showSummary() {
+            gameState = 'summary';
+            clearInterval(beepInterval);
+
+            document.getElementById('summary-student-name').innerText = studentName;
+            
+            const scoreEl = document.getElementById('summary-score');
+            scoreEl.innerText = `${score} / 100`;
+            if (score >= 80) {
+                scoreEl.className = "text-xl font-bold text-green-400";
+            } else if (score >= 50) {
+                scoreEl.className = "text-xl font-bold text-yellow-400";
+            } else {
+                scoreEl.className = "text-xl font-bold text-red-400";
+            }
+
+            // ติชมในแต่ละข้อ
+            const feedbacksList = document.getElementById('summary-feedbacks-list');
+            feedbacksList.innerHTML = '';
+            feedbacks.forEach((item, idx) => {
+                const li = document.createElement('li');
+                li.className = "text-sm";
+                
+                const titleSpan = document.createElement('span');
+                titleSpan.className = "font-semibold text-gray-300 block mb-1";
+                titleSpan.innerText = `Step ${idx + 1}: ${item.step}`;
+                li.appendChild(titleSpan);
+
+                const descSpan = document.createElement('span');
+                descSpan.className = item.isCorrect ? "text-green-400" : "text-red-400";
+                descSpan.innerText = `${item.isCorrect ? '✓ ' : '✗ '}${item.feedback}`;
+                li.appendChild(descSpan);
+
+                feedbacksList.appendChild(li);
+            });
+
+            // สร้าง Study Guide แนะนำการศึกษาต่อ
+            const studyGuide = document.getElementById('summary-study-guide');
+            studyGuide.innerHTML = '';
+            
+            if (score < 100) {
+                const item = document.createElement('li');
+                item.innerText = "ทบทวนแนวทางการดูแลผู้ป่วย Sepsis/Septic Shock (Surviving Sepsis Campaign)";
+                studyGuide.appendChild(item);
+            }
+            if (feedbacks.some(f => !f.isCorrect && f.step.includes('A-E'))) {
+                const item = document.createElement('li');
+                item.innerText = "หลักการประเมิน Primary Survey (A-E Assessment) ในผู้ป่วยวิกฤต";
+                studyGuide.appendChild(item);
+            }
+            if (feedbacks.some(f => !f.isCorrect && f.step.includes('Oxygen'))) {
+                const item = document.createElement('li');
+                item.innerText = "การเลือกใช้อุปกรณ์ให้ออกซิเจนที่เหมาะสมกับค่าความอิ่มตัวของออกซิเจน (Oxygen Therapy)";
+                studyGuide.appendChild(item);
+            }
+            if (feedbacks.some(f => !f.isCorrect && f.step.includes('SBAR'))) {
+                const item = document.createElement('li');
+                item.innerText = "หลักการสื่อสารด่วนอย่างมีประสิทธิภาพทางการแพทย์แบบ SBAR (Situation, Background, Assessment, Recommendation)";
+                studyGuide.appendChild(item);
+            }
+            if (studyGuide.children.length === 0) {
+                const item = document.createElement('li');
+                item.className = "text-green-400 font-semibold";
+                item.innerText = "ยอดเยี่ยมมาก! คุณได้คะแนนเต็มและสามารถตอบสนองต่อผู้ป่วยภาวะ Septic Shock ได้อย่างสมบูรณ์แบบ";
+                studyGuide.appendChild(item);
+            }
+
+            switchScreen('summary-screen');
+        }
+
+        // --- ระบบแคปหน้าจอเก็บหลักฐานผลลัพธ์ ---
+        window.captureScreen = function() {
+            const summaryElement = document.getElementById('summary-card');
+            if (summaryElement && window.html2canvas) {
+                window.html2canvas(summaryElement, { 
+                    scale: 2, 
+                    backgroundColor: '#030712' 
+                }).then(canvas => {
+                    const link = document.createElement('a');
+                    link.download = `Nursing_Sim_${studentName}.png`;
+                    link.href = canvas.toDataURL();
+                    link.click();
+                }).catch(err => {
+                    alert("เกิดข้อผิดพลาดในการแคปเจอร์ภาพ: " + err.message);
+                });
+            } else {
+                alert("เกิดข้อผิดพลาด: ไม่สามารถโหลดโมดูล html2canvas ได้");
+            }
+        };
+
+        // --- รีเซ็ตเกมใหม่ ---
+        window.resetGame = function() {
+            document.getElementById('student-name-input').value = '';
+            switchScreen('login-screen');
+        };
+    </script>
+</body>
+</html>
